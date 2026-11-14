@@ -151,6 +151,41 @@ def _time_left() -> float | None:
 
 
 async def run_eu(inp, pool: EU.SessionPool, out, summary, scraped):
+    """Ads whose detail fetch hit TikTok's 421 'system busy' are held back and retried once at the end of the run
+    (fresh proxy IPs, patient backoff, inside the time budget), then pushed with or without details."""
+    pending: dict[str, dict[str, Any]] = {}
+    try:
+        await _run_eu(inp, pool, out, summary, scraped, pending)
+    finally:
+        await _flush_deferred(pool, out, summary, pending, inp.get('includeDetails', True))
+
+
+async def _flush_deferred(pool: EU.SessionPool, out, summary, pending: dict[str, dict[str, Any]], details: bool) -> None:
+    if not pending:
+        return
+    info: dict[str, Any] = {'source': 'euLibrary', 'deferredDetails': len(pending)}
+    left = _time_left()
+    if details and (left is None or left > 45) and not out.limit_hit:
+        await Actor.set_status_message(f'Retrying details for {len(pending)} ads TikTok answered "busy" for')
+        try:
+            got = await asyncio.wait_for(pool.retry_deferred(deadline=None if DEADLINE is None else DEADLINE - 20),
+                                         timeout=None if left is None else max(5.0, left - 15))
+        except asyncio.TimeoutError:
+            got = {}
+        for i, r in pending.items():
+            d = got.get(i)
+            if isinstance(d, dict):
+                r['detailsFetched'] = True
+                EU.apply_details(r, d)
+    else:
+        info['retrySkipped'] = 'time budget' if details else 'details off'
+    info['recovered'] = sum(1 for r in pending.values() if r.get('detailsFetched'))
+    info['adsOutput'] = await out.push(list(pending.values()), details=details)
+    pending.clear()
+    summary.append(info)
+
+
+async def _run_eu(inp, pool: EU.SessionPool, out, summary, scraped, pending: dict[str, dict[str, Any]]):
     eu = pool.sessions[0]  # searches stay on one session/IP; details fan out across the pool
     start, end = window(inp)
     countries = [c.upper() for c in _list(inp.get('countries'))] or ['all']
@@ -204,10 +239,12 @@ async def run_eu(inp, pool: EU.SessionPool, out, summary, scraped):
                 info['serverTotal'] = slices[0].get('total') if slices else None
                 rows = [r for r in rows if not out.skip(r)]
                 left = _time_left()
+                held: list[dict[str, Any]] = []
                 if details and rows and (left is None or left > 60):
                     try:
-                        got = await asyncio.wait_for(pool.details_many([r['adId'] for r in rows]),
-                                                     timeout=None if left is None else left - 30)
+                        got = await asyncio.wait_for(
+                            pool.details_many([r['adId'] for r in rows], deadline=None if DEADLINE is None else DEADLINE - 40),
+                            timeout=None if left is None else left - 30)
                     except asyncio.TimeoutError:
                         got = {}  # time budget: ads are kept without details; ad-details is not charged for them
                         info['detailsSkipped'] = 'time budget'
@@ -216,8 +253,16 @@ async def run_eu(inp, pool: EU.SessionPool, out, summary, scraped):
                         r['detailsFetched'] = isinstance(d, dict)
                         if isinstance(d, dict):
                             EU.apply_details(r, d)
+                        elif r['adId'] in pool.deferred:
+                            held.append(r)  # busy: retried at the end of the run
                         else:
                             Actor.log.debug(f'EU details {r["adId"]}: {d}')
+                    info['detailsOk'] = sum(1 for r in rows if r.get('detailsFetched'))
+                    info['detailsDeferred'] = len(held)
+                    held_ids = {id(r) for r in held}
+                    rows = [r for r in rows if id(r) not in held_ids]
+                    for r in held:
+                        pending[r['adId']] = r
                 info['adsOutput'] = await out.push(rows, details=details)
             except EU.Busy as ex:
                 info['error'] = str(ex)
@@ -391,13 +436,22 @@ async def main() -> None:
         summary: list[dict[str, Any]] = []
         pcfg = await Actor.create_proxy_configuration(actor_proxy_input=inp.get('proxyConfiguration')) if inp.get('proxyConfiguration') else None
         # one EU session per proxy IP (sticky session id). Without a proxy there is only one IP -> one session.
-        n_sess = max(1, min(int(inp.get('detailSessions') or 3), 8)) if pcfg else 1
+        n_sess = max(1, min(int(inp.get('detailSessions') or 5), 8)) if pcfg else 1
         purls = [await pcfg.new_url(session_id=f'tt{i}_{int(time.time())}') for i in range(n_sess)] if pcfg else [None]
         purl = purls[0]
         timeout = httpx.Timeout(40, connect=20)
         clients = [httpx.AsyncClient(timeout=timeout, proxy=u) for u in purls]
         hc = clients[0]
-        pool = EU.SessionPool([EU.EULibrary(c, log=Actor.log.info) for c in clients])
+        rot = {'n': n_sess}
+
+        async def new_client() -> httpx.AsyncClient:
+            # a new sticky proxy session id = a new IP for a session TikTok keeps answering 421 on
+            rot['n'] += 1
+            c = httpx.AsyncClient(timeout=timeout, proxy=await pcfg.new_url(session_id=f"tt{rot['n']}_{int(time.time())}"))
+            clients.append(c)
+            return c
+
+        pool = EU.SessionPool([EU.EULibrary(c, log=Actor.log.info, factory=new_client if pcfg else None) for c in clients])
         try:
             if source in ('euLibrary', 'both'):
                 await run_eu(inp, pool, out, summary, scraped)
@@ -409,8 +463,12 @@ async def main() -> None:
                     await Actor.push_data(status_row('top_ads_failed', 'Creative Center step failed unexpectedly; see SUMMARY. Retry later.', True, 'topAds'))
         finally:
             for c in clients:
-                await c.aclose()
-        summary.append({'euSessions': [{'mints': e.mints, 'stats': e.stats} for e in pool.sessions]})
+                try:
+                    await c.aclose()
+                except Exception:  # noqa: BLE001
+                    pass
+        summary.append({'euSessions': [{'mints': e.mints, 'rotations': e.rotations, 'stats': e.stats} for e in pool.sessions],
+                        'detailRetry': pool.stats})
         if inp.get('outputAdvertiserSummary', True) and out.rows:
             await out.push(advertiser_summaries(out.rows), event=EV_SUM)
         if only_new:

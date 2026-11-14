@@ -35,6 +35,14 @@ SHORT_PAGE_RETRIES = 3   # retries of the same page when the backend returns a s
 STALE_PAGES = 3          # stop a slice after this many consecutive pages without a new ad id
 MIN_WINDOW = 2 * 86400   # do not halve date windows below 2 days
 MAX_SLICES = 80          # hard ceiling on slice runs per input (cost guard)
+ROTATE_AFTER_421 = 2     # consecutive 421s on one session before it moves to a new proxy IP
+DETAIL_FIRST_TRIES = 2   # first pass: fail fast and defer the ad instead of burning time on a busy session
+DETAIL_RETRY_TRIES = 4   # deferred pass at the end of the run
+
+
+def backoff(i: int, base: float = 1.0, cap: float = 8.0) -> float:
+    """Exponential backoff with full jitter: random in [0.5, 1.5) x min(cap, base * 2**i)."""
+    return min(cap, base * (2 ** i)) * (0.5 + random.random())
 
 
 class Busy(Exception):
@@ -44,8 +52,12 @@ class Busy(Exception):
 class EULibrary:
     """One session (token) bound to one HTTP client / proxy IP."""
 
-    def __init__(self, client: httpx.AsyncClient, log: Callable[[str], Any] = print, page_delay: float = 0.4):
+    def __init__(self, client: httpx.AsyncClient, log: Callable[[str], Any] = print, page_delay: float = 0.4,
+                 factory: Callable[[], Any] | None = None):
         self.c, self.log, self.page_delay = client, log, page_delay
+        self.factory = factory          # async () -> new httpx client on a new proxy IP (rotation); None = no rotation
+        self.rotations = 0
+        self._busy_streak = 0
         self.token: str | None = None
         self.regions: list[str] = []
         self.mints = 0
@@ -78,31 +90,56 @@ class EULibrary:
                 raise RuntimeError(f'support-regions returned no config_str (code={j.get("code")})')
             await asyncio.sleep(0.8)  # first /search right after location often 500s
 
+    async def rotate(self, stale_client) -> None:
+        """Move this session to a new proxy IP (new client + new token). Once per stale client."""
+        async with self._lock:
+            if self.c is not stale_client or self.factory is None:
+                return
+            try:
+                new = await self.factory()
+            except Exception as ex:  # noqa: BLE001
+                self._stat('rotate_failed')
+                self.log(f'EU session rotation failed: {type(ex).__name__}')
+                return
+            old, self.c, self.token = self.c, new, None
+            self.rotations += 1
+            self._busy_streak = 0
+            self._stat('rotated')
+        try:
+            await old.aclose()
+        except Exception:  # noqa: BLE001
+            pass
+
     async def _call(self, fn, retries: int = 4):
         last = ''
         for i in range(retries):
             if not self.token:
                 await self.mint()
-            used = self.token
+            used, client = self.token, self.c
             try:
                 r = await fn()
             except httpx.TransportError as ex:
                 self._stat('transport_error')
                 last = f'{type(ex).__name__}'
-                await asyncio.sleep(1.5 * (i + 1))
+                await asyncio.sleep(backoff(i, 1.5))
                 continue
             self._stat(f'http_{r.status_code}')
             is_json = r.headers.get('content-type', '').startswith('application/json')
             if r.status_code == 421 or (is_json and r.json().get('code') == 421):
                 last = '421'
-                await asyncio.sleep(1.0 * (i + 1) + random.random())
-                await self.mint(stale=used)  # re-mint once per stale token (not once per in-flight request)
+                self._busy_streak += 1
+                await asyncio.sleep(backoff(i))
+                if self._busy_streak >= ROTATE_AFTER_421 and self.factory is not None:
+                    await self.rotate(client)  # this IP looks throttled: new IP, new token
+                else:
+                    await self.mint(stale=used)  # re-mint once per stale token (not once per in-flight request)
                 continue
             if r.status_code >= 500 or r.status_code == 429:
                 last = str(r.status_code)
-                await asyncio.sleep(1.0 * (i + 1) + random.random())
+                await asyncio.sleep(backoff(i))
                 continue
             r.raise_for_status()
+            self._busy_streak = 0
             return r.json()
         if last == '421':
             raise Busy('EU Library kept answering 421 (system busy) after re-minting the session')
@@ -214,36 +251,78 @@ class EULibrary:
                 region = '_split'
                 plan = [(r, start, end, o) for r in (self.regions or EU_REGIONS) for o in ORDERS[:2]]
 
-    async def details(self, ad_id: str) -> dict[str, Any]:
-        j = await self._call(lambda: self.c.get(f'{BASE}/api/v1/items/{ad_id}/details', params={'lang': 'en-US'}, headers=self._h()))
+    async def details(self, ad_id: str, retries: int = 4) -> dict[str, Any]:
+        j = await self._call(lambda: self.c.get(f'{BASE}/api/v1/items/{ad_id}/details', params={'lang': 'en-US'}, headers=self._h()),
+                             retries=retries)
         return j.get('data') or {}
 
 
 class SessionPool:
-    """Round-robin pool of EULibrary sessions, one per proxy IP (session id). Used to parallelise detail fetches."""
+    """Pool of EULibrary sessions, one per proxy IP. Detail fetches use one worker per session (one request in
+    flight per IP: a re-mint on an IP invalidates other tokens on it). The search session is left out of the
+    detail pool when there are others. Ads whose details hit 421 are deferred and retried at the end of the run."""
 
     def __init__(self, sessions: list[EULibrary]):
         self.sessions = sessions
         self._i = 0
+        self.deferred: set[str] = set()
+        self.stats = {'detailOk': 0, 'detailDeferred': 0, 'retryOk': 0, 'retryFailed': 0}
 
     def next(self) -> EULibrary:
         s = self.sessions[self._i % len(self.sessions)]
         self._i += 1
         return s
 
-    async def details_many(self, ad_ids: list[str], per_session: int = 2) -> dict[str, dict[str, Any] | Exception]:
-        sem = {id(s): asyncio.Semaphore(per_session) for s in self.sessions}
+    def detail_sessions(self) -> list[EULibrary]:
+        return self.sessions[1:] if len(self.sessions) > 1 else self.sessions
+
+    async def details_many(self, ad_ids: list[str], per_session: int = 1, tries: int = DETAIL_FIRST_TRIES,
+                           deadline: float | None = None, pace: float = 0.25) -> dict[str, dict[str, Any] | Exception]:
+        """Fetch details with a shared work queue. On a busy/failed ad the session cools down (backoff with jitter)
+        and the ad is recorded in `deferred`. Stops taking new ads at `deadline` (epoch secs)."""
+        import time as _t
+        q: asyncio.Queue[str] = asyncio.Queue()
+        for i in dict.fromkeys(ad_ids):
+            q.put_nowait(i)
         out: dict[str, Any] = {}
 
-        async def one(i: str, s: EULibrary):
-            async with sem[id(s)]:
+        async def worker(s: EULibrary):
+            fails = 0
+            while True:
+                if deadline is not None and _t.time() >= deadline:
+                    return
                 try:
-                    out[i] = await s.details(i)
+                    i = q.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                try:
+                    out[i] = await s.details(i, retries=tries)
+                    self.deferred.discard(i)
+                    fails = 0
+                    await asyncio.sleep(pace * (0.5 + random.random()))
                 except Exception as ex:  # noqa: BLE001
                     out[i] = ex
+                    self.deferred.add(i)
+                    fails += 1
+                    await asyncio.sleep(backoff(fails, 1.0, 10.0))  # lower this session's rate while TikTok is busy
 
-        await asyncio.gather(*[one(i, self.next()) for i in ad_ids])
+        await asyncio.gather(*[worker(s) for s in self.detail_sessions() for _ in range(max(1, per_session))])
         return out
+
+    async def retry_deferred(self, deadline: float | None = None) -> dict[str, dict[str, Any] | Exception]:
+        """End-of-run pass over deferred ads with fresh IPs and more patient retries."""
+        ids = list(self.deferred)
+        if not ids:
+            return {}
+        for s in self.detail_sessions():
+            if s.factory is not None:
+                await s.rotate(s.c)
+        await asyncio.sleep(2.0)
+        got = await self.details_many(ids, tries=DETAIL_RETRY_TRIES, deadline=deadline, pace=0.6)
+        ok = sum(1 for v in got.values() if isinstance(v, dict))
+        self.stats['retryOk'] += ok
+        self.stats['retryFailed'] += len(ids) - ok
+        return got
 
 
 def parse_advertiser(v: str) -> dict[str, str]:

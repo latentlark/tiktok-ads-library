@@ -1,0 +1,26 @@
+{
+ "id": "T2",
+ "slug": "us-fashion-tiktok-top-ads-by-ctr",
+ "title": "Top US fashion TikTok ads by CTR (Creative Center)",
+ "seoTitle": "Best US Fashion TikTok Ads by CTR (Top Ads, 30 Days)",
+ "seoDescription": "TikTok Creative Center's top US apparel & accessories ads of the last 30 days by CTR: video, ad text, CTR, likes and landing page.",
+ "description": "TikTok's best-performing US apparel & accessories ads from Creative Center Top Ads, sorted by CTR, with video, landing page, likes and objective. Brief your UGC creators.",
+ "input": {
+  "source": "topAds",
+  "countries": [
+   "US"
+  ],
+  "topAds": {
+   "period": 30,
+   "sortBy": "ctr",
+   "industry": "Apparel & Accessories",
+   "slice": true
+  },
+  "maxAdsPerQuery": 50,
+  "includeDetails": true,
+  "outputAdvertiserSummary": true,
+  "proxyConfiguration": {
+   "useApifyProxy": true
+  }
+ }
+}

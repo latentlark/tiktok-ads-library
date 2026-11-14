@@ -1,0 +1,27 @@
+{
+ "id": "T3",
+ "slug": "weekly-new-tiktok-ads-competitor-monitor",
+ "title": "Weekly new TikTok ads monitor (only new ads)",
+ "seoTitle": "Weekly TikTok Competitor Ads Monitor: Only New Ads",
+ "seoDescription": "Schedule weekly to get only the new TikTok ads your competitors started showing in Europe, with landing pages and reach. Seen ads are free.",
+ "description": "Only-new monitor for competitor TikTok ads in the EU Ad Library (last 7 days). Schedule it weekly; each run returns ads not seen before for this monitor key.",
+ "input": {
+  "source": "euLibrary",
+  "keywords": [
+   "adidas",
+   "puma"
+  ],
+  "countries": [
+   "DE"
+  ],
+  "dateRange": "last7days",
+  "maxAdsPerQuery": 50,
+  "includeDetails": true,
+  "onlyNewSinceLastRun": true,
+  "monitorKey": "weekly-sportswear-de",
+  "outputAdvertiserSummary": true,
+  "proxyConfiguration": {
+   "useApifyProxy": true
+  }
+ }
+}

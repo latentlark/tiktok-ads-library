@@ -1,0 +1,26 @@
+{
+ "id": "T1",
+ "slug": "nike-tiktok-ads-eu-last-30-days",
+ "title": "Nike TikTok ads in the EU Ad Library (last 30 days)",
+ "seoTitle": "Nike TikTok Ads in Europe: Last 30 Days (EU Ad Library)",
+ "seoDescription": "Every Nike TikTok ad shown in Germany, France and Italy in the last 30 days: ad text, video, first/last shown, reach by country, targeting and landing page.",
+ "description": "All TikTok ads by NIKE Retail B.V. shown in DE, FR and IT in the last 30 days, with reach by country, targeting and landing pages. Swap in any competitor.",
+ "input": {
+  "source": "euLibrary",
+  "advertisers": [
+   "NIKE Retail B.V."
+  ],
+  "countries": [
+   "DE",
+   "FR",
+   "IT"
+  ],
+  "dateRange": "last30days",
+  "maxAdsPerQuery": 50,
+  "includeDetails": true,
+  "outputAdvertiserSummary": true,
+  "proxyConfiguration": {
+   "useApifyProxy": true
+  }
+ }
+}

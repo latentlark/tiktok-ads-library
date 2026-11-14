@@ -1,0 +1,16 @@
+{
+ "source": "euLibrary",
+ "keywords": [
+  "nike"
+ ],
+ "countries": [
+  "DE"
+ ],
+ "dateRange": "last30days",
+ "maxAdsPerQuery": 10,
+ "includeDetails": true,
+ "outputAdvertiserSummary": true,
+ "proxyConfiguration": {
+  "useApifyProxy": true
+ }
+}

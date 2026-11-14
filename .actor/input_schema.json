@@ -94,7 +94,7 @@
       "default": 200,
       "minimum": 1,
       "maximum": 5000,
-      "description": "EU Ad Library: per keyword/advertiser and country. Top Ads: per country × period × industry/objective. The Actor auto-slices past TikTok's per-query ceilings (EU short pages, Top Ads' 20-ads anonymous cap) and dedupes by ad id. Keep it low for a test run.",
+      "description": "EU Ad Library: per keyword/advertiser and country. Top Ads: per country \u00d7 period \u00d7 industry/objective. The Actor auto-slices past TikTok's per-query ceilings (EU short pages, Top Ads' 20-ads anonymous cap) and dedupes by ad id. Keep it low for a test run.",
       "prefill": 10
     },
     "includeDetails": {
@@ -106,10 +106,10 @@
     "detailSessions": {
       "title": "Detail sessions (proxy IPs)",
       "type": "integer",
-      "default": 3,
+      "default": 5,
       "minimum": 1,
       "maximum": 8,
-      "description": "Parallel EU sessions, one per proxy IP, used for detail fetches. Ignored without a proxy."
+      "description": "Parallel EU sessions, one per proxy IP: one runs the searches, the others fetch ad details (one request at a time each). A session TikTok keeps answering \"busy\" (421) moves to a new IP. Ignored without a proxy."
     },
     "onlyNewSinceLastRun": {
       "title": "Only new ads since last run",
@@ -145,5 +145,5 @@
   "required": [
     "source"
   ],
-  "description": "Pick a source, add keywords or advertisers, and run. The prefilled form returns about 10 Nike ads shown in Germany in the last 30 days (≈ $0.03)."
+  "description": "Pick a source, add keywords or advertisers, and run. The prefilled form returns about 10 Nike ads shown in Germany in the last 30 days (\u2248 $0.03)."
 }
