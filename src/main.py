@@ -159,8 +159,12 @@ async def run_eu(inp, pool: EU.SessionPool, out, summary, scraped):
         try:
             found = await resolve_advertiser(eu, raw)
         except Exception as ex:
-            found = []
+            # TikTok busy/blocked is not a bad input: say so (retryable) instead of "advertiser not resolved".
             Actor.log.warning(f'advertiser lookup {raw}: {ex}')
+            summary.append({'source': 'euLibrary', 'input': raw, 'error': f'advertiser_lookup_failed: {type(ex).__name__}'})
+            await Actor.push_data(status_row('eu_library_busy', f'TikTok did not answer the advertiser lookup for "{raw}" '
+                                             '(system busy). Retry later or switch proxy group.', True, 'euLibrary'))
+            continue
         if not found:
             summary.append({'source': 'euLibrary', 'input': raw, 'error': 'advertiser_not_resolved'})
             await Actor.push_data(status_row('advertiser_not_resolved', 'Pass the advertiser name, "Name|bizId", or the advertiser link '
