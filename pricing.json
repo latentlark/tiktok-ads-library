@@ -1,0 +1,6 @@
+{
+  "apify-actor-start": {"FREE": 0.005},
+  "ad": {"FREE": 0.0015, "BRONZE": 0.00135, "SILVER": 0.0012, "GOLD": 0.00105},
+  "ad-details": {"FREE": 0.001, "BRONZE": 0.0009, "SILVER": 0.0008, "GOLD": 0.0007},
+  "advertiser-summary": {"FREE": 0.003, "BRONZE": 0.0027, "SILVER": 0.0024, "GOLD": 0.0021}
+}

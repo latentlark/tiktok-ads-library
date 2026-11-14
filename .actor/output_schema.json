@@ -1,0 +1,17 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "TikTok ads output",
+  "description": "One dataset item per ad, plus optional advertiserSummary rows and a status row on soft failure.",
+  "properties": {
+    "overview": {
+      "type": "string",
+      "title": "Ads",
+      "template": "{{links.apiDefaultDatasetUrl}}/items?view=overview"
+    },
+    "summary": {
+      "type": "string",
+      "title": "Run summary",
+      "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/SUMMARY"
+    }
+  }
+}

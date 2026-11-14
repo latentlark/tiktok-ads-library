@@ -1,0 +1,149 @@
+{
+  "title": "TikTok Ads Library input",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "source": {
+      "title": "Source",
+      "type": "string",
+      "editor": "select",
+      "enum": [
+        "euLibrary",
+        "topAds",
+        "both"
+      ],
+      "enumTitles": [
+        "EU Ad Library (all ads shown in EU/EEA/CH/UK)",
+        "Creative Center Top Ads (best performers)",
+        "Both"
+      ],
+      "default": "euLibrary",
+      "description": "**EU Ad Library** = TikTok's DSA transparency archive: every ad shown in the EU/EEA, Switzerland, the UK and Turkey, with first/last shown, reach by country and targeting. **Top Ads** = TikTok Creative Center's curated best performers (US and 27 other markets) with CTR, likes, industry and objective. **Both** runs them one after the other.",
+      "prefill": "euLibrary"
+    },
+    "keywords": {
+      "title": "Keywords / advertiser names",
+      "type": "array",
+      "editor": "stringList",
+      "prefill": [
+        "nike"
+      ],
+      "description": "EU Ad Library: searched in advertiser name and ad text (e.g. `nike`, `meal kit`). Wrap in double quotes for an exact phrase (`\"hello fresh\"`). Top Ads: ignored unless `matchKeywords` is true in Top Ads filters (keyword search on Creative Center needs a login, so we filter client-side)."
+    },
+    "advertisers": {
+      "title": "Advertisers (EU Library)",
+      "type": "array",
+      "editor": "stringList",
+      "description": "EU Ad Library only. Advertiser name (resolved via TikTok's advertiser suggestions; exact legal name works best, e.g. `NIKE Retail B.V.`), `Exact Name|bizId`, or an advertiser link from an ad detail page (`library.tiktok.com/ads?adv_name=...&adv_biz_ids=...`). Returns only that advertiser's ads."
+    },
+    "countries": {
+      "title": "Countries",
+      "type": "array",
+      "editor": "stringList",
+      "prefill": [
+        "DE"
+      ],
+      "description": "2-letter codes. EU Ad Library: EU/EEA + CH, GB, TR (empty = all regions). Top Ads: one of 28 markets such as US, GB, DE, FR, JP, BR, or `ALL` (empty = US). US ads are only available from Top Ads."
+    },
+    "dateRange": {
+      "title": "Date range (EU Library)",
+      "type": "string",
+      "editor": "select",
+      "enum": [
+        "last7days",
+        "last30days",
+        "last90days",
+        "lastYear",
+        "custom"
+      ],
+      "default": "last30days",
+      "description": "Ads shown in this window. 'custom' uses startDate/endDate.",
+      "prefill": "last30days"
+    },
+    "startDate": {
+      "title": "Start date",
+      "type": "string",
+      "editor": "datepicker",
+      "description": "YYYY-MM-DD, used when dateRange = custom."
+    },
+    "endDate": {
+      "title": "End date",
+      "type": "string",
+      "editor": "datepicker",
+      "description": "YYYY-MM-DD, used when dateRange = custom."
+    },
+    "onlyActive": {
+      "title": "Only active ads (EU Library)",
+      "type": "boolean",
+      "default": false,
+      "description": "Only ads that are still running (EU Library ad_status=1)."
+    },
+    "topAds": {
+      "title": "Top Ads filters (Creative Center)",
+      "type": "object",
+      "editor": "json",
+      "prefill": {
+        "period": 30,
+        "sortBy": "for_you"
+      },
+      "description": "Creative Center Top Ads options. {period: 7|30|180 or a list, sortBy: for_you|ctr|like|impression|play_6s_rate|cvr, industry: label (e.g. \"Beauty & Personal Care\") or numeric id, or a list, objective: label (e.g. \"Conversions\") or id, or a list, adLanguage: e.g. \"en\", slice: true (default; combines sort orders and industry/objective sub-filters to get past TikTok's 20-ads-per-filter limit), matchKeywords: false (true = keep only Top Ads whose text/brand contains one of the keywords; TikTok's keyword search needs a login)}. Countries for Top Ads: 28 markets (US, GB, DE, FR, JP, BR, ...) or ALL."
+    },
+    "maxAdsPerQuery": {
+      "title": "Max ads per keyword/advertiser",
+      "type": "integer",
+      "default": 200,
+      "minimum": 1,
+      "maximum": 5000,
+      "description": "EU Ad Library: per keyword/advertiser and country. Top Ads: per country × period × industry/objective. The Actor auto-slices past TikTok's per-query ceilings (EU short pages, Top Ads' 20-ads anonymous cap) and dedupes by ad id. Keep it low for a test run.",
+      "prefill": 10
+    },
+    "includeDetails": {
+      "title": "Include details (reach by country, targeting, landing page)",
+      "type": "boolean",
+      "default": true,
+      "description": "One extra request per ad: landing page, call to action, objective, advertiser business ID and TikTok handle, reach by country and age/gender/interest targeting (EU); landing page, countries, comments/shares, keywords (Top Ads). Charged as `ad-details` only when the detail fetch succeeds."
+    },
+    "detailSessions": {
+      "title": "Detail sessions (proxy IPs)",
+      "type": "integer",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 8,
+      "description": "Parallel EU sessions, one per proxy IP, used for detail fetches. Ignored without a proxy."
+    },
+    "onlyNewSinceLastRun": {
+      "title": "Only new ads since last run",
+      "type": "boolean",
+      "default": false,
+      "description": "Monitor mode: skip ads already returned for this Monitor key in earlier runs (skipped ads are not charged). Schedule it weekly to get only new competitor ads."
+    },
+    "monitorKey": {
+      "title": "Monitor key",
+      "type": "string",
+      "description": "Name of the saved state for only-new mode, one per watchlist (e.g. `nike-weekly`). Leave empty to use `default`. Use a different key per schedule, or two schedules will share (and consume) the same seen-ads list.",
+      "editor": "textfield"
+    },
+    "outputAdvertiserSummary": {
+      "title": "Output advertiser summary rows",
+      "type": "boolean",
+      "default": true,
+      "description": "Add one `advertiserSummary` row per advertiser (ad count, new ads, countries, industries, landing domains). Top Ads often has no brand name, so those ads are grouped by landing domain and only groups with 2+ ads get a row. Charged as `advertiser-summary`."
+    },
+    "proxyConfiguration": {
+      "title": "Proxy",
+      "type": "object",
+      "editor": "proxy",
+      "default": {
+        "useApifyProxy": true
+      },
+      "description": "Apify datacenter proxy works for both sources (tested). Residential is not needed.",
+      "prefill": {
+        "useApifyProxy": true
+      }
+    }
+  },
+  "required": [
+    "source"
+  ],
+  "description": "Pick a source, add keywords or advertisers, and run. The prefilled form returns about 10 Nike ads shown in Germany in the last 30 days (≈ $0.03)."
+}

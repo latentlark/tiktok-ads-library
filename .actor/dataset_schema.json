@@ -1,0 +1,268 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "type": "object",
+    "properties": {
+      "source": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "adId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "rowType": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "advertiserName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "advertiserBizId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "adText": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "videoUrl": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "coverImageUrl": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "landingUrl": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "landingDomain": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "firstShown": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "lastShown": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reachTotal": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "industry": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "objective": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "callToAction": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "tiktokUsername": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "ctaText": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "scrapedAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sourceInput": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "hint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "daysActive": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "isActive": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "isNew": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "countries": {
+        "type": [
+          "array",
+          "null"
+        ]
+      },
+      "reachByCountry": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "targeting": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "ctr": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "likes": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "adCount": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "retry": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "detailsFetched": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "groupedBy": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "adLibraryUrl": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "topAdsUrl": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "newAdCount": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    }
+  },
+  "views": {
+    "overview": {
+      "title": "Ads",
+      "transformation": {
+        "fields": [
+          "rowType",
+          "source",
+          "advertiserName",
+          "coverImageUrl",
+          "adText",
+          "firstShown",
+          "lastShown",
+          "daysActive",
+          "isActive",
+          "countries",
+          "reachTotal",
+          "ctr",
+          "likes",
+          "industry",
+          "landingDomain",
+          "isNew",
+          "adCount",
+          "videoUrl"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "coverImageUrl": {
+            "format": "image"
+          },
+          "videoUrl": {
+            "format": "link"
+          }
+        }
+      }
+    }
+  }
+}

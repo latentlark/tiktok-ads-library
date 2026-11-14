@@ -1,0 +1,16 @@
+{
+  "actorSpecification": 1,
+  "name": "tiktok-ads-library",
+  "title": "TikTok Ads Library Scraper — EU Ad Library & Top Ads",
+  "description": "Scrape TikTok's EU Ad Library (advertiser, ad text, video, first/last shown, reach by country, targeting, landing page) and Creative Center Top Ads (CTR, likes, industry, objective). Only-new monitor mode and advertiser summary. Pay per ad.",
+  "version": "0.1",
+  "buildTag": "latest",
+  "input": "./input_schema.json",
+  "dockerfile": "../Dockerfile",
+  "readme": "../README.md",
+  "defaultMemoryMbytes": 512,
+  "storages": {
+    "dataset": "./dataset_schema.json"
+  },
+  "output": "./output_schema.json"
+}

@@ -1,0 +1,298 @@
+"""TikTok EU Ad Library client (library.tiktok.com). Plain HTTP, verified from datacenter IPs (day 0 + day 1).
+
+Session = GET /api/v1/support-regions (-> config_str, sent as X-CCL-STR) + GET /api/v1/location (REQUIRED,
+otherwise POST /search returns 421 "system busy"). A new location call can invalidate older tokens on the
+same IP, so: one session per proxy IP; on 421 re-mint both and retry.
+
+Day-1 findings baked in here:
+- The "~50 ads per query cap" from day 0 is NOT a hard cap. The search backend is flaky: it often returns a
+  short page (0-7 ads) with has_more=false, or HTTP 500, mid-pagination. Retrying the SAME page (same offset +
+  search_id) with a short backoff continues pagination (300 ads / 25 pages for "nike" DE in one query).
+- Deep pages drift (relevance cursor), so ~30-40% duplicates -> dedupe on ad id and stop a slice when pages stop
+  yielding new ids. When one slice is exhausted we auto-slice: order flips, then date-window halving, then
+  per-country (when region = all).
+- Advertiser filter: adv_biz_ids only filters with query_type="2" AND query=<exact advertiser name> (what the
+  UI sends after picking a suggestion). Names/ids come from POST /api/v1/suggestion {suggest_type:"2"}.
+- Exact phrase ("...") is sent as search_clause {search_terms:[...], search_type:1} with query omitted (UI).
+"""
+from __future__ import annotations
+
+import asyncio
+import random
+from datetime import datetime, timezone
+from typing import Any, AsyncIterator, Callable
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+
+BASE = 'https://library.tiktok.com'
+UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+PAGE = 12            # server caps limit at 12
+ORDERS = ('last_shown_date,desc', 'impression,desc', 'impression,asc')
+EU_REGIONS = ['AT', 'BE', 'BG', 'CH', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GB', 'GR', 'HR', 'HU', 'IE',
+              'IS', 'IT', 'LI', 'LT', 'LU', 'LV', 'MT', 'NL', 'NO', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK', 'TR']
+SHORT_PAGE_RETRIES = 3   # retries of the same page when the backend returns a short / empty page
+STALE_PAGES = 3          # stop a slice after this many consecutive pages without a new ad id
+MIN_WINDOW = 2 * 86400   # do not halve date windows below 2 days
+MAX_SLICES = 80          # hard ceiling on slice runs per input (cost guard)
+
+
+class Busy(Exception):
+    """421 system busy: session token not accepted even after re-minting."""
+
+
+class EULibrary:
+    """One session (token) bound to one HTTP client / proxy IP."""
+
+    def __init__(self, client: httpx.AsyncClient, log: Callable[[str], Any] = print, page_delay: float = 0.4):
+        self.c, self.log, self.page_delay = client, log, page_delay
+        self.token: str | None = None
+        self.regions: list[str] = []
+        self.mints = 0
+        self.stats: dict[str, int] = {}
+        self._lock = asyncio.Lock()
+
+    def _stat(self, k: str) -> None:
+        self.stats[k] = self.stats.get(k, 0) + 1
+
+    def _h(self, json_body: bool = False) -> dict[str, str]:
+        h = {'User-Agent': UA, 'Accept': 'application/json, text/plain, */*', 'Origin': BASE, 'Referer': f'{BASE}/ads'}
+        if self.token:
+            h['X-CCL-STR'] = self.token
+        if json_body:
+            h['Content-Type'] = 'application/json'
+        return h
+
+    async def mint(self, stale: str | None = None) -> None:
+        async with self._lock:
+            if self.token and self.token != stale:
+                return  # another coroutine already re-minted while we waited
+            r = await self.c.get(f'{BASE}/api/v1/support-regions', params={'lang': 'en-US'}, headers=self._h())
+            self._stat(f'mint_{r.status_code}')
+            j = r.json()
+            self.token = j.get('config_str')
+            self.regions = [x.get('code') if isinstance(x, dict) else x for x in j.get('regions') or []]
+            await self.c.get(f'{BASE}/api/v1/location', headers=self._h())  # required before /search
+            self.mints += 1
+            if not self.token:
+                raise RuntimeError(f'support-regions returned no config_str (code={j.get("code")})')
+            await asyncio.sleep(0.8)  # first /search right after location often 500s
+
+    async def _call(self, fn, retries: int = 4):
+        last = ''
+        for i in range(retries):
+            if not self.token:
+                await self.mint()
+            used = self.token
+            try:
+                r = await fn()
+            except httpx.TransportError as ex:
+                self._stat('transport_error')
+                last = f'{type(ex).__name__}'
+                await asyncio.sleep(1.5 * (i + 1))
+                continue
+            self._stat(f'http_{r.status_code}')
+            is_json = r.headers.get('content-type', '').startswith('application/json')
+            if r.status_code == 421 or (is_json and r.json().get('code') == 421):
+                last = '421'
+                await asyncio.sleep(1.0 * (i + 1) + random.random())
+                await self.mint(stale=used)  # re-mint once per stale token (not once per in-flight request)
+                continue
+            if r.status_code >= 500 or r.status_code == 429:
+                last = str(r.status_code)
+                await asyncio.sleep(1.0 * (i + 1) + random.random())
+                continue
+            r.raise_for_status()
+            return r.json()
+        if last == '421':
+            raise Busy('EU Library kept answering 421 (system busy) after re-minting the session')
+        raise RuntimeError(f'EU Library request failed after {retries} tries (last: {last})')
+
+    async def suggest_advertisers(self, name: str, limit: int = 20) -> list[dict[str, str]]:
+        """[{name, ids}] advertiser suggestions (what the UI dropdown shows)."""
+        out: list[dict[str, str]] = []
+        for a in range(3):  # backend is flaky like /search: an empty list is retried
+            j = await self._call(lambda: self.c.post(f'{BASE}/api/v1/suggestion', json={'query': name, 'limit': limit, 'suggest_type': '2'},
+                                                     headers=self._h(True)))
+            out = [x for x in ((j.get('data') or {}).get('adv_names') or []) if x.get('ids')]
+            self._stat(f'suggest_{"ok" if out else "empty"}')
+            if out:
+                break
+            await asyncio.sleep(1.5 * (a + 1))
+        return out
+
+    async def search_page(self, query: str, *, region: str = 'all', start: int, end: int, offset: int, search_id: str = '',
+                          adv_biz_ids: str = '', order: str = 'last_shown_date,desc', status: int = 0) -> dict[str, Any]:
+        body: dict[str, Any] = {'query': query, 'query_type': '1' if query else '', 'adv_biz_ids': adv_biz_ids, 'order': order,
+                                'offset': offset, 'search_id': search_id, 'limit': PAGE, 'ad_type': 0, 'ad_status': status,
+                                'ages': ['all'], 'ad_reach': ['all'], 'gender': 'ALL'}
+        if adv_biz_ids:
+            body['query_type'] = '2'  # advertiser mode: query must be the advertiser's exact name
+        elif len(query) > 2 and query[0] == '"' and query[-1] == '"':
+            body.pop('query')
+            body['search_clause'] = {'search_terms': [query[1:-1]], 'search_type': 1}
+        params = {'region': region, 'type': 1, 'start_time': start, 'end_time': end}
+        return await self._call(lambda: self.c.post(f'{BASE}/api/v1/search', params=params, json=body, headers=self._h(True)))
+
+    async def search(self, query: str, *, region: str, start: int, end: int, max_ads: int, seen: set[str] | None = None,
+                     **kw) -> AsyncIterator[dict[str, Any]]:
+        """Yields NEW raw ads (not in `seen`) for ONE slice. Retries short pages; stops on stale pages."""
+        seen = seen if seen is not None else set()
+        sid, n, offset, stale = '', 0, 0, 0
+        self.last_total = None
+        while n < max_ads:
+            j: dict[str, Any] = {}
+            for a in range(SHORT_PAGE_RETRIES + 1):
+                try:
+                    j = await self.search_page(query, region=region, start=start, end=end, offset=offset, search_id=sid, **kw)
+                except RuntimeError:
+                    j = {}
+                d = j.get('data') or []
+                if len(d) >= PAGE or (d and j.get('has_more')):
+                    break
+                if a < SHORT_PAGE_RETRIES:
+                    self._stat('short_page_retry')
+                    await asyncio.sleep(1.2 * (a + 1))
+            d = j.get('data') or []
+            if self.last_total is None:
+                self.last_total = j.get('total')
+            new = 0
+            for ad in d:
+                i = str(ad.get('id'))
+                if i in seen:
+                    continue
+                seen.add(i)
+                new += 1
+                yield ad
+                n += 1
+                if n >= max_ads:
+                    return
+            stale = stale + 1 if new == 0 else 0
+            if not d or stale >= STALE_PAGES or (len(d) < PAGE and not j.get('has_more')):
+                return
+            sid, offset = j.get('search_id') or sid, offset + 1
+            await asyncio.sleep(self.page_delay)
+
+    async def search_sliced(self, query: str, *, region: str, start: int, end: int, max_ads: int,
+                            seen: set[str] | None = None, slices: list | None = None, **kw) -> AsyncIterator[dict[str, Any]]:
+        """Auto-slicing past the per-query ceiling: base slice, then order flips, then date halving, then countries.
+        `slices` (optional list) receives one dict per slice run for reporting."""
+        seen = seen if seen is not None else set()
+        n = 0
+        plan: list[tuple[str, int, int, str]] = [(region, start, end, o) for o in ORDERS]
+        windows = [(start, end)]
+        done: set[tuple] = set()
+        base_total: int | None = None
+        while plan and n < max_ads and len(done) < MAX_SLICES:
+            reg, s, e, order = plan.pop(0)
+            if (reg, s, e, order) in done:
+                continue
+            done.add((reg, s, e, order))
+            got = 0
+            async for ad in self.search(query, region=reg, start=s, end=e, max_ads=max_ads - n, seen=seen, order=order, **kw):
+                got += 1
+                n += 1
+                yield ad
+            if slices is not None:
+                slices.append({'region': reg, 'start': s, 'end': e, 'order': order, 'newAds': got, 'total': self.last_total})
+            if base_total is None and isinstance(self.last_total, int):
+                base_total = self.last_total
+            if base_total is not None and n >= base_total:
+                return  # everything the server reports for the base query is collected; slicing cannot add more
+            if plan or n >= max_ads:
+                continue
+            # base + order flips exhausted -> halve date windows (newest first), then split countries
+            nxt = []
+            for ws, we in windows:
+                if we - ws >= 2 * MIN_WINDOW:
+                    mid = (ws + we) // 2
+                    nxt += [(mid, we), (ws, mid)]
+            if nxt:
+                windows = nxt
+                plan = [(region, ws, we, 'last_shown_date,desc') for ws, we in windows]
+            elif region == 'all':
+                region = '_split'
+                plan = [(r, start, end, o) for r in (self.regions or EU_REGIONS) for o in ORDERS[:2]]
+
+    async def details(self, ad_id: str) -> dict[str, Any]:
+        j = await self._call(lambda: self.c.get(f'{BASE}/api/v1/items/{ad_id}/details', params={'lang': 'en-US'}, headers=self._h()))
+        return j.get('data') or {}
+
+
+class SessionPool:
+    """Round-robin pool of EULibrary sessions, one per proxy IP (session id). Used to parallelise detail fetches."""
+
+    def __init__(self, sessions: list[EULibrary]):
+        self.sessions = sessions
+        self._i = 0
+
+    def next(self) -> EULibrary:
+        s = self.sessions[self._i % len(self.sessions)]
+        self._i += 1
+        return s
+
+    async def details_many(self, ad_ids: list[str], per_session: int = 2) -> dict[str, dict[str, Any] | Exception]:
+        sem = {id(s): asyncio.Semaphore(per_session) for s in self.sessions}
+        out: dict[str, Any] = {}
+
+        async def one(i: str, s: EULibrary):
+            async with sem[id(s)]:
+                try:
+                    out[i] = await s.details(i)
+                except Exception as ex:  # noqa: BLE001
+                    out[i] = ex
+
+        await asyncio.gather(*[one(i, self.next()) for i in ad_ids])
+        return out
+
+
+def parse_advertiser(v: str) -> dict[str, str]:
+    """Accepts: library URL (/ads?adv_name=..&adv_biz_ids=..), 'Name|123', bare numeric biz id, or a name."""
+    v = v.strip()
+    if v.startswith('http'):
+        q = parse_qs(urlparse(v).query)
+        return {'name': (q.get('adv_name') or [''])[0], 'ids': (q.get('adv_biz_ids') or [''])[0]}
+    if '|' in v:
+        a, b = v.rsplit('|', 1)
+        return {'name': a.strip(), 'ids': b.strip()}
+    if v.isdigit() and len(v) >= 15:
+        return {'name': '', 'ids': v}
+    return {'name': v, 'ids': ''}
+
+
+def _iso_ms(v: Any) -> str | None:
+    try:
+        return datetime.fromtimestamp(int(v) / 1000, timezone.utc).isoformat().replace('+00:00', 'Z')
+    except (TypeError, ValueError):
+        return None
+
+
+def base_row(ad: dict[str, Any], query: str, scraped: str) -> dict[str, Any]:
+    fs, ls = ad.get('first_shown_date'), ad.get('last_shown_date')
+    vids = ad.get('videos') or []
+    days = int((int(ls) - int(fs)) / 86_400_000) + 1 if fs and ls else None
+    return {'rowType': 'ad', 'source': 'euLibrary', 'adId': str(ad.get('id')), 'advertiserName': ad.get('name'),
+            'advertiserBizId': None, 'adText': ad.get('title'), 'videoUrl': (vids[0] or {}).get('video_url') if vids else None,
+            'coverImageUrl': (vids[0] or {}).get('cover_img') if vids else (ad.get('image_urls') or [None])[0],
+            'landingUrl': None, 'landingDomain': None, 'firstShown': _iso_ms(fs), 'lastShown': _iso_ms(ls), 'daysActive': days,
+            'isActive': None, 'countries': [], 'reachTotal': ad.get('estimated_audience'), 'reachByCountry': None,
+            'targeting': None, 'ctr': None, 'likes': None, 'industry': ad.get('subject'), 'objective': None,
+            'adLibraryUrl': f'{BASE}/ads/detail/?ad_id={ad.get("id")}', 'sourceInput': query, 'scrapedAt': scraped}
+
+
+def apply_details(row: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+    ad, adv, tgt = d.get('ad') or {}, d.get('advertiser') or {}, d.get('targeting') or {}
+    url = ad.get('external_url')
+    row.update({'landingUrl': url or row['landingUrl'], 'landingDomain': urlparse(url).netloc.removeprefix('www.') if url else None,
+                'callToAction': ad.get('call_to_action'), 'objective': ad.get('advertising_objective'),
+                'advertiserBizId': adv.get('adv_biz_ids') or row['advertiserBizId'],
+                'advertiserRegistryLocation': adv.get('registry_location'),
+                'tiktokUsername': (adv.get('tt_user') or {}).get('username')})
+    loc = tgt.get('location') or {}
+    by = {x.get('region'): x.get('impressions') for x in loc.get('data') or [] if x.get('region')}
+    if by:
+        row['countries'], row['reachByCountry'] = sorted(by), by
+    if loc.get('total_impressions'):
+        row['reachTotal'] = loc.get('total_impressions')
+    row['targeting'] = {k: v for k, v in tgt.items() if k != 'location'} or None
+    return row

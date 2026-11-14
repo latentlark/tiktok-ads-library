@@ -1,0 +1,4 @@
+apify>=3.0,<5
+httpx>=0.27
+# Playwright is preinstalled (with matching browsers) in apify/actor-python-playwright; it is only used as the
+# fallback mint if TikTok rejects the locally computed user-sign. Do not pin/upgrade it here.
