@@ -106,7 +106,7 @@
     "detailSessions": {
       "title": "Detail sessions (proxy IPs)",
       "type": "integer",
-      "default": 5,
+      "default": 7,
       "minimum": 1,
       "maximum": 8,
       "description": "Parallel EU sessions, one per proxy IP: one runs the searches, the others fetch ad details (one request at a time each). A session TikTok keeps answering \"busy\" (421) moves to a new IP. Ignored without a proxy."

@@ -436,7 +436,7 @@ async def main() -> None:
         summary: list[dict[str, Any]] = []
         pcfg = await Actor.create_proxy_configuration(actor_proxy_input=inp.get('proxyConfiguration')) if inp.get('proxyConfiguration') else None
         # one EU session per proxy IP (sticky session id). Without a proxy there is only one IP -> one session.
-        n_sess = max(1, min(int(inp.get('detailSessions') or 5), 8)) if pcfg else 1
+        n_sess = max(1, min(int(inp.get('detailSessions') or 7), 8)) if pcfg else 1
         purls = [await pcfg.new_url(session_id=f'tt{i}_{int(time.time())}') for i in range(n_sess)] if pcfg else [None]
         purl = purls[0]
         timeout = httpx.Timeout(40, connect=20)
