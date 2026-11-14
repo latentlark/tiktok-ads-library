@@ -35,7 +35,8 @@ SHORT_PAGE_RETRIES = 3   # retries of the same page when the backend returns a s
 STALE_PAGES = 3          # stop a slice after this many consecutive pages without a new ad id
 MIN_WINDOW = 2 * 86400   # do not halve date windows below 2 days
 MAX_SLICES = 80          # hard ceiling on slice runs per input (cost guard)
-ROTATE_AFTER_421 = 2     # consecutive 421s on one session before it moves to a new proxy IP
+REMINT_AFTER_421 = 2     # consecutive 421s before re-minting the token (a first 421 is retried on the same token)
+ROTATE_AFTER_421 = 4     # consecutive 421s on one session before it moves to a new proxy IP
 DETAIL_FIRST_TRIES = 2   # first pass: fail fast and defer the ad instead of burning time on a busy session
 DETAIL_RETRY_TRIES = 4   # deferred pass at the end of the run
 
@@ -131,8 +132,10 @@ class EULibrary:
                 await asyncio.sleep(backoff(i))
                 if self._busy_streak >= ROTATE_AFTER_421 and self.factory is not None:
                     await self.rotate(client)  # this IP looks throttled: new IP, new token
-                else:
+                elif self._busy_streak >= REMINT_AFTER_421:
                     await self.mint(stale=used)  # re-mint once per stale token (not once per in-flight request)
+                else:
+                    self._stat('retry_same_token')
                 continue
             if r.status_code >= 500 or r.status_code == 429:
                 last = str(r.status_code)
