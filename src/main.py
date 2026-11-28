@@ -14,6 +14,7 @@ import httpx
 from apify import Actor
 
 from . import creative_center as CC
+from . import failsafe
 from . import eu_library as EU
 
 STATE_STORE = 'tiktok-ads-library-state'
@@ -266,7 +267,7 @@ async def _run_eu(inp, pool: EU.SessionPool, out, summary, scraped, pending: dic
                 info['adsOutput'] = await out.push(rows, details=details)
             except EU.Busy as ex:
                 info['error'] = str(ex)
-                await Actor.push_data(status_row('eu_library_busy', 'TikTok answered 421 repeatedly. Retry later or switch proxy group.', True, 'euLibrary'))
+                await Actor.push_data(status_row('eu_library_busy', f'TikTok EU Library answered 421 (system busy) for "{label}" in {region}, also after a cooldown and a fresh IP. Other queries are unaffected; retry this one later or switch proxy group.', True, 'euLibrary'))
             except Exception as ex:
                 info['error'] = f'{type(ex).__name__}: {ex}'[:300]
                 Actor.log.warning(f'EU {label}/{region}: {info["error"]}')
@@ -416,7 +417,7 @@ async def run_cc(inp, hc, out, summary, scraped, proxy_url, store):
 
 
 async def main() -> None:
-    async with Actor:
+    async with Actor, failsafe.guard(lambda err: status_row('stopped_early', f'Run stopped early: {err}. Retry or check the input.', True)):
         inp: dict[str, Any] = await Actor.get_input() or {}
         source = inp.get('source') or 'euLibrary'
         global DEADLINE
@@ -477,7 +478,21 @@ async def main() -> None:
                 merged = dict(sorted(merged.items(), key=lambda kv: kv[1] or '', reverse=True)[:200_000])
             await store.set_value(skey, merged)
         await Actor.set_value('SUMMARY', {'totalOutput': len(out.rows), 'inputs': summary})
-        msg = f'Saved {len(out.rows)} ads.' + (' Stopped early: max charge reached.' if out.limit_hit else '')
+        n_ads = sum(1 for r in out.rows if r.get('rowType', 'ad') == 'ad')
+        no_det = sum(1 for r in out.rows if r.get('source') == 'euLibrary' and r.get('detailsFetched') is False)
+        busy = sum(1 for s in summary if 'error' in s and '421' in str(s.get('error')))
+        msg = f'Saved {n_ads} ads.'
+        if no_det:
+            msg += f' {no_det} saved without details (TikTok busy; not charged for details).'
+        if busy:
+            msg += f' {busy} queries skipped: TikTok busy (421); see the eu_library_busy rows.'
+        if out.limit_hit:
+            msg += ' Stopped early: max charge reached.'
         if not out.rows and any('error' in s for s in summary):
             await Actor.push_data(status_row('no_results_errors', 'All queries failed; see SUMMARY.', True))
+            msg = 'No ads saved: every query failed (see SUMMARY and the status rows). Retry later.'
+        elif not out.rows:
+            await Actor.push_data(status_row('no_ads_found', 'No ads matched these keywords/advertisers, countries and dates. Try a wider date range or more countries.', False))
+            msg = 'No ads found for this input (free status row saved). Try a wider date range or more countries.'
+
         await Actor.set_status_message(msg, is_terminal=True)

@@ -39,6 +39,8 @@ REMINT_AFTER_421 = 1     # a token that got 421 stays refused (measured: same-to
 ROTATE_AFTER_421 = 2     # consecutive 421s on one session before it moves to a new proxy IP
 DETAIL_FIRST_TRIES = 2   # first pass: fail fast and defer the ad instead of burning time on a busy session
 DETAIL_RETRY_TRIES = 4   # deferred pass at the end of the run
+COOLDOWN_S = 12.0        # searches only: one wait-out of a 421 streak before giving up
+COOLDOWN_TRIES = 2
 
 
 def backoff(i: int, base: float = 1.0, cap: float = 8.0) -> float:
@@ -48,6 +50,10 @@ def backoff(i: int, base: float = 1.0, cap: float = 8.0) -> float:
 
 class Busy(Exception):
     """421 system busy: session token not accepted even after re-minting."""
+
+
+class BadResponse(ValueError):
+    """The EU Library answered 200 with a body that is not JSON."""
 
 
 class EULibrary:
@@ -111,9 +117,36 @@ class EULibrary:
         except Exception:  # noqa: BLE001
             pass
 
-    async def _call(self, fn, retries: int = 4):
+    @staticmethod
+    def _json_code(r) -> Any:
+        """The body's 'code', or None if the body is not valid JSON (TikTok sometimes sends HTML with a JSON header)."""
+        try:
+            j = r.json()
+        except ValueError:
+            return None
+        return j.get('code') if isinstance(j, dict) else None
+
+    async def _cooldown(self) -> None:
+        """One wait-out of a 421 streak: TikTok throttles an IP for several seconds, so pause, then use a fresh IP/token."""
+        self._stat('cooldown_421')
+        self.log(f'EU Library busy (421) on every try: cooling down about {COOLDOWN_S:.0f}s, then retrying from a fresh IP')
+        await asyncio.sleep(COOLDOWN_S * (0.75 + random.random() / 2))
+        if self.factory is not None:
+            await self.rotate(self.c)
+        else:
+            await self.mint(stale=self.token)
+
+    async def _call(self, fn, retries: int = 4, cooldown: bool = False):
+        """retries normal attempts. With cooldown (searches, suggestions), a run of 421s that uses up all retries gets one
+        cooldown + fresh IP and COOLDOWN_TRIES more attempts before Busy is raised."""
         last = ''
-        for i in range(retries):
+        budget, cooled, n = retries, False, 0
+        while n < budget:
+            if n == retries and last == '421' and not cooled:
+                cooled = True
+                await self._cooldown()
+            k = min(n, 3)
+            n += 1
             if not self.token:
                 await self.mint()
             used, client = self.token, self.c
@@ -122,14 +155,17 @@ class EULibrary:
             except httpx.TransportError as ex:
                 self._stat('transport_error')
                 last = f'{type(ex).__name__}'
-                await asyncio.sleep(backoff(i, 1.5))
+                await asyncio.sleep(backoff(k, 1.5))
                 continue
             self._stat(f'http_{r.status_code}')
             is_json = r.headers.get('content-type', '').startswith('application/json')
-            if r.status_code == 421 or (is_json and r.json().get('code') == 421):
+            if r.status_code == 421 or (is_json and self._json_code(r) == 421):
                 last = '421'
                 self._busy_streak += 1
-                await asyncio.sleep(backoff(i))
+                if cooldown and n == retries and not cooled:
+                    budget = retries + COOLDOWN_TRIES  # the cooldown itself is the wait; skip the backoff sleep
+                    continue
+                await asyncio.sleep(backoff(k))
                 if self._busy_streak >= ROTATE_AFTER_421 and self.factory is not None:
                     await self.rotate(client)  # this IP looks throttled: new IP, new token
                 elif self._busy_streak >= REMINT_AFTER_421:
@@ -139,21 +175,35 @@ class EULibrary:
                 continue
             if r.status_code >= 500 or r.status_code == 429:
                 last = str(r.status_code)
-                await asyncio.sleep(backoff(i))
+                await asyncio.sleep(backoff(k))
                 continue
             r.raise_for_status()
+            try:
+                j = r.json()
+            except ValueError:
+                # a 200 with a non-JSON body is a block/interstitial page: one retry from a fresh IP/token, then fail fast
+                # (raised as ValueError, not RuntimeError, so the page loop does not multiply the retries)
+                self._stat('invalid_json')
+                if last == 'invalid_json':
+                    raise BadResponse('EU Library returned a non-JSON page twice (blocked IP or interstitial)')
+                last = 'invalid_json'
+                if self.factory is not None:
+                    await self.rotate(client)
+                else:
+                    await self.mint(stale=used)
+                continue
             self._busy_streak = 0
-            return r.json()
+            return j
         if last == '421':
-            raise Busy('EU Library kept answering 421 (system busy) after re-minting the session')
-        raise RuntimeError(f'EU Library request failed after {retries} tries (last: {last})')
+            raise Busy(f'EU Library answered 421 (system busy) {n} times' + (' including after a cooldown and a fresh IP' if cooled else ''))
+        raise RuntimeError(f'EU Library request failed after {n} tries (last: {last})')
 
     async def suggest_advertisers(self, name: str, limit: int = 20) -> list[dict[str, str]]:
         """[{name, ids}] advertiser suggestions (what the UI dropdown shows)."""
         out: list[dict[str, str]] = []
         for a in range(3):  # backend is flaky like /search: an empty list is retried
             j = await self._call(lambda: self.c.post(f'{BASE}/api/v1/suggestion', json={'query': name, 'limit': limit, 'suggest_type': '2'},
-                                                     headers=self._h(True)))
+                                                     headers=self._h(True)), cooldown=True)
             out = [x for x in ((j.get('data') or {}).get('adv_names') or []) if x.get('ids')]
             self._stat(f'suggest_{"ok" if out else "empty"}')
             if out:
@@ -172,7 +222,7 @@ class EULibrary:
             body.pop('query')
             body['search_clause'] = {'search_terms': [query[1:-1]], 'search_type': 1}
         params = {'region': region, 'type': 1, 'start_time': start, 'end_time': end}
-        return await self._call(lambda: self.c.post(f'{BASE}/api/v1/search', params=params, json=body, headers=self._h(True)))
+        return await self._call(lambda: self.c.post(f'{BASE}/api/v1/search', params=params, json=body, headers=self._h(True)), cooldown=True)
 
     async def search(self, query: str, *, region: str, start: int, end: int, max_ads: int, seen: set[str] | None = None,
                      **kw) -> AsyncIterator[dict[str, Any]]:

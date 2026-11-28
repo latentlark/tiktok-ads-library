@@ -14,9 +14,9 @@
 - 🟢 **Soft fail:** if TikTok rate-limits or nothing is found, the run still **SUCCEEDS** with a free `status` row explaining why, so schedules stay green.
 - 💸 **Pay per ad:** $1.50 per 1,000 ads (+$1.00 per 1,000 with details).
 
-## Quick start (first run in about 30 seconds)
+## Quick start (first run in about 1 to 1.5 minutes)
 1. Click **Try for free** (or **Start** in Console). The form is prefilled with source **EU Ad Library**, keyword `nike`, country `DE`, last 30 days and **10 ads max**, details on.
-2. Click **Start**. In about a minute you get ~10 Nike ads shown in Germany (advertiser, ad text, video, cover, first/last shown, reach in DE, targeting, landing page) plus an advertiser summary row, for about **$0.03**.
+2. Click **Start**. In about 1 to 1.5 minutes (56-78 seconds in our Nov 2026 test runs; TikTok's EU Library is slow and often answers "busy") you get ~10 Nike ads shown in Germany (advertiser, ad text, video, cover, first/last shown, reach in DE, targeting, landing page) plus an advertiser summary row, for about **$0.03**.
 3. Swap in your competitors' names or keywords and countries, raise **Max ads per keyword/advertiser** (default 200), or switch **Source** to **Top Ads** for US creatives.
 
 ## What you can do with it
@@ -160,7 +160,7 @@ Pay per event, with volume discounts on higher Apify plans:
 - **Top Ads brand is often empty.** Creative Center hides `brand_name` for many ads, so `advertiserName` can be `null`. Use `landingDomain` to identify the brand; advertiser summaries for Top Ads are grouped by landing domain (2+ ads per group).
 - **Top Ads has no keyword search without a login.** `topAds.matchKeywords: true` filters the fetched Top Ads by your keywords client-side.
 - **EU short pages.** TikTok's EU search often stops after ~50 ads per query; the Actor re-requests, flips sort orders, halves date windows and splits by country to go further, deduping by ad id.
-- **"System busy" (HTTP 421).** TikTok's EU Library often answers 421. The Actor handles it automatically: backoff with jitter, one detail request at a time per proxy IP, a new proxy IP for any session TikTok keeps refusing, and a retry pass at the end of the run for ads whose details were refused (within the run time budget). An ad whose details still cannot be loaded is saved without them, with `detailsFetched: false`, and `ad-details` is not charged for it. `detailSessions` (default 7) sets how many proxy IPs are used. In a 180-ad test (Nike, DE/FR/IT, Nov 2026) this raised the share of ads with details from 80% to 95% at the same run time (about 7 minutes). Persistent 421s on searches end with a free `eu_library_busy` status row.
+- **"System busy" (HTTP 421).** TikTok's EU Library often answers 421. The Actor handles it automatically: backoff with jitter, one detail request at a time per proxy IP, a new proxy IP for any session TikTok keeps refusing, and a retry pass at the end of the run for ads whose details were refused (within the run time budget). An ad whose details still cannot be loaded is saved without them, with `detailsFetched: false`, and `ad-details` is not charged for it. `detailSessions` (default 7) sets how many proxy IPs are used. In a 180-ad test (Nike, DE/FR/IT, Nov 2026) this raised the share of ads with details from 80% to 95% at the same run time (about 7 minutes). A search that keeps getting 421 gets one cooldown (about 12 seconds) and a fresh proxy IP before it is given up; it then ends with a free `eu_library_busy` status row naming the query and country, and the other queries still run. The run's status message says how many ads were saved without details and how many queries were skipped.
 - Reach and targeting come from the EU detail page and are TikTok's own estimates (ranges like `200K-300K`).
 - Video and image URLs are signed TikTok CDN links that expire after some days; download what you need soon after the run.
 - Public data only: no login, no TikTok account, no private data.
