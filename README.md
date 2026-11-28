@@ -14,10 +14,11 @@
 - 🟢 **Soft fail:** if TikTok rate-limits or nothing is found, the run still **SUCCEEDS** with a free `status` row explaining why, so schedules stay green.
 - 💸 **Pay per ad:** $1.50 per 1,000 ads (+$1.00 per 1,000 with details).
 
-## Quick start (first run in about 1 to 1.5 minutes)
-1. Click **Try for free** (or **Start** in Console). The form is prefilled with source **EU Ad Library**, keyword `nike`, country `DE`, last 30 days and **10 ads max**, details on.
-2. Click **Start**. In about 1 to 1.5 minutes (56-78 seconds in our Nov 2026 test runs; TikTok's EU Library is slow and often answers "busy") you get ~10 Nike ads shown in Germany (advertiser, ad text, video, cover, first/last shown, reach in DE, targeting, landing page) plus an advertiser summary row, for about **$0.03**.
-3. Swap in your competitors' names or keywords and countries, raise **Max ads per keyword/advertiser** (default 200), or switch **Source** to **Top Ads** for US creatives.
+## Quick start (first run in about 10 seconds)
+1. Click **Try for free** (or **Start** in Console). The form is prefilled with source **Top Ads** (TikTok Creative Center), country **US**, last 30 days, sort **For You**, and **10 ads max**, details on.
+2. Click **Start**. In about 10 seconds (6 seconds in our 28 Nov 2026 test run) you get ~10 current US Top Ads (ad text, video, cover, CTR, likes, industry, objective, landing page when details load), for about **$0.03** (start $0.005 + 10 ads x $0.0015 + 10 details x $0.001; advertiser summary rows, if any, are $0.003 each).
+3. Change the country, period or sort, raise **Max ads per keyword/advertiser** (default 200), or switch **Source** to **EU Ad Library** for ads shown in Europe (first/last shown, reach and targeting). See the note below if the EU source is blocked.
+
 
 ## What you can do with it
 - **Competitor ad spy:** every TikTok ad a brand ran in Europe in the last 7/30/90/365 days, with the landing pages and offers they push.
@@ -155,6 +156,7 @@ Pay per event, with volume discounts on higher Apify plans:
 - Set **Max cost per run** in Console to cap spend; the Actor stops cleanly at the limit.
 
 ## How it works and limitations
+- **EU Ad Library search is currently blocked by TikTok's CAPTCHA** (seen 28 Nov 2026, including on the previous prefill). The Actor ends **SUCCEEDED** with a free `eu_library_captcha` status row that says so. **The prefilled run uses Creative Center Top Ads, which is not affected.** Retry the EU source later, or stay on Top Ads. This is a TikTok-side block, not an Actor outage.
 - **EU Ad Library covers Europe only.** It is TikTok's DSA transparency archive: ads shown in the EU/EEA, Switzerland, the UK and Turkey. **For US creatives use `source: "topAds"`.**
 - **Top Ads is a curated sample, not a full library.** Anonymous Creative Center access returns at most 20 ads per (country, period, sort order, industry, objective). With `slice: true` (default) the Actor combines sort orders and industry/objective sub-filters to go further (e.g. 142 of 143 US ads for 30 days). TikTok's pool itself tops out around 400 ads for 180 days or `ALL` countries.
 - **Top Ads brand is often empty.** Creative Center hides `brand_name` for many ads, so `advertiserName` can be `null`. Use `landingDomain` to identify the brand; advertiser summaries for Top Ads are grouped by landing domain (2+ ads per group).
@@ -166,7 +168,7 @@ Pay per event, with volume discounts on higher Apify plans:
 - Public data only: no login, no TikTok account, no private data.
 
 ## FAQ
-**I got 0 results.** Check the source and countries first: EU Ad Library only has ads shown in Europe (a US-only brand returns nothing; use Top Ads). Try a wider `dateRange` (`last90days`), a shorter keyword (`nike` instead of `nike air max 90 sale`), or remove quotes. For advertisers, use the exact legal name shown in the library (e.g. `NIKE Retail B.V.`, not `Nike`) or paste the advertiser link. For Top Ads, try `period: 180`, a parent industry, or fewer filters. The `status` row and the SUMMARY record say what happened.
+**I got 0 results.** If the status row is `eu_library_captcha`, TikTok is currently blocking EU Ad Library search with a CAPTCHA: switch **Source** to **Top Ads** or retry the EU source later. Otherwise check the source and countries first: EU Ad Library only has ads shown in Europe (a US-only brand returns nothing; use Top Ads). Try a wider `dateRange` (`last90days`), a shorter keyword (`nike` instead of `nike air max 90 sale`), or remove quotes. For advertisers, use the exact legal name shown in the library (e.g. `NIKE Retail B.V.`, not `Nike`) or paste the advertiser link. For Top Ads, try `period: 180`, a parent industry, or fewer filters. The `status` row and the SUMMARY record say what happened.
 
 **Why is `advertiserName` empty on Top Ads?** TikTok does not show the brand for many Creative Center ads. Use `landingDomain` and `topAdsUrl`.
 
@@ -175,6 +177,8 @@ Pay per event, with volume discounts on higher Apify plans:
 **How do I monitor a competitor weekly?** Turn on **Only new ads since last run**, set a **Monitor key** (e.g. `nike-weekly`), and create a schedule. Each run returns only ads not seen before for that key.
 
 **Some runs show `top_ads_rate_limited` or `eu_library_busy`.** TikTok throttled the requests. Partial results are kept, the run succeeds, and you can re-run later.
+
+**The run says TikTok is blocking EU Ad Library search with a CAPTCHA.** That check appeared in late November 2026. The EU source cannot finish a search until TikTok lifts it. Use **Top Ads** (the prefilled source) or retry EU later. You are not charged for the status row.
 
 ## More from LatentLark
 - [Creator Commerce Competitor Finder (LTK & ShopMy)](https://apify.com/latentlark/creator-commerce-competitor-finder): find which creators promote any brand on LTK and ShopMy, with clicks, product counts and social links, plus new-affiliate alerts. No login.

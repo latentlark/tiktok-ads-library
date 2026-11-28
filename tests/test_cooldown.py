@@ -13,8 +13,11 @@ class Lib(EU.EULibrary):
         self.token = f't{self.mints}'
 
 
-def _resp(code=200, body=b'{"code":0,"data":{}}', ctype='application/json'):
-    return httpx.Response(code, content=body, headers={'content-type': ctype}, request=httpx.Request('GET', 'https://x'))
+def _resp(code=200, body=b'{"code":0,"data":{}}', ctype='application/json', extra=None):
+    h = {'content-type': ctype}
+    if extra:
+        h.update(extra)
+    return httpx.Response(code, content=body, headers=h, request=httpx.Request('GET', 'https://x'))
 
 
 def _lib(seq):
@@ -67,3 +70,19 @@ def test_repeated_html_fails_fast():
     with pytest.raises(EU.BadResponse):
         asyncio.run(lib._call(fn))
     assert lib.stats.get('invalid_json') == 2
+
+
+def test_captcha_header_fails_fast():
+    lib, fn = _lib([_resp(200, b'', extra={'bdturing-verify': '{"code":"10000","type":"verify"}'})] * 4)
+    with pytest.raises(EU.Captcha, match='CAPTCHA'):
+        asyncio.run(lib._call(fn))
+    assert lib.stats.get('captcha') == 2
+
+
+def test_captcha_recovers_after_one_fresh_ip():
+    lib, fn = _lib([
+        _resp(200, b'', extra={'bdturing-verify': '{"code":"10000"}'}),
+        _resp(),
+    ])
+    assert asyncio.run(lib._call(fn))['code'] == 0
+    assert lib.stats.get('captcha') == 1

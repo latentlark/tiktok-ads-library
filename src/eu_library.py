@@ -56,6 +56,10 @@ class BadResponse(ValueError):
     """The EU Library answered 200 with a body that is not JSON."""
 
 
+class Captcha(BadResponse):
+    """TikTok challenged the request with a CAPTCHA (bdturing-verify)."""
+
+
 class EULibrary:
     """One session (token) bound to one HTTP client / proxy IP."""
 
@@ -178,15 +182,32 @@ class EULibrary:
                 await asyncio.sleep(backoff(k))
                 continue
             r.raise_for_status()
+            captcha = bool(r.headers.get('bdturing-verify') or r.headers.get('x-vc-bdturing-parameters'))
             try:
                 j = r.json()
             except ValueError:
-                # a 200 with a non-JSON body is a block/interstitial page: one retry from a fresh IP/token, then fail fast
+                # a 200 with a non-JSON body is a block, interstitial or CAPTCHA: one retry from a fresh IP, then fail fast
                 # (raised as ValueError, not RuntimeError, so the page loop does not multiply the retries)
-                self._stat('invalid_json')
-                if last == 'invalid_json':
-                    raise BadResponse('EU Library returned a non-JSON page twice (blocked IP or interstitial)')
-                last = 'invalid_json'
+                if captcha:
+                    self._stat('captcha')
+                    if last == 'captcha':
+                        raise Captcha('TikTok is currently blocking EU Ad Library search with a CAPTCHA')
+                    last = 'captcha'
+                else:
+                    self._stat('invalid_json')
+                    if last == 'invalid_json':
+                        raise BadResponse('EU Library returned a non-JSON page twice (blocked IP or interstitial)')
+                    last = 'invalid_json'
+                if self.factory is not None:
+                    await self.rotate(client)
+                else:
+                    await self.mint(stale=used)
+                continue
+            if captcha and not (isinstance(j, dict) and (j.get('data') or j.get('code') in (0, '0'))):
+                self._stat('captcha')
+                if last == 'captcha':
+                    raise Captcha('TikTok is currently blocking EU Ad Library search with a CAPTCHA')
+                last = 'captcha'
                 if self.factory is not None:
                     await self.rotate(client)
                 else:
@@ -194,6 +215,8 @@ class EULibrary:
                 continue
             self._busy_streak = 0
             return j
+        if last == 'captcha':
+            raise Captcha('TikTok is currently blocking EU Ad Library search with a CAPTCHA')
         if last == '421':
             raise Busy(f'EU Library answered 421 (system busy) {n} times' + (' including after a cooldown and a fresh IP' if cooled else ''))
         raise RuntimeError(f'EU Library request failed after {n} tries (last: {last})')

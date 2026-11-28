@@ -19,15 +19,12 @@
       ],
       "default": "euLibrary",
       "description": "**EU Ad Library** = TikTok's DSA transparency archive: every ad shown in the EU/EEA, Switzerland, the UK and Turkey, with first/last shown, reach by country and targeting. **Top Ads** = TikTok Creative Center's curated best performers (US and 27 other markets) with CTR, likes, industry and objective. **Both** runs them one after the other.",
-      "prefill": "euLibrary"
+      "prefill": "topAds"
     },
     "keywords": {
       "title": "Keywords / advertiser names",
       "type": "array",
       "editor": "stringList",
-      "prefill": [
-        "nike"
-      ],
       "description": "EU Ad Library: searched in advertiser name and ad text (e.g. `nike`, `meal kit`). Wrap in double quotes for an exact phrase (`\"hello fresh\"`). Top Ads: ignored unless `matchKeywords` is true in Top Ads filters (keyword search on Creative Center needs a login, so we filter client-side)."
     },
     "advertisers": {
@@ -41,7 +38,7 @@
       "type": "array",
       "editor": "stringList",
       "prefill": [
-        "DE"
+        "US"
       ],
       "description": "2-letter codes. EU Ad Library: EU/EEA + CH, GB, TR (empty = all regions). Top Ads: one of 28 markets such as US, GB, DE, FR, JP, BR, or `ALL` (empty = US). US ads are only available from Top Ads."
     },
@@ -94,7 +91,7 @@
       "default": 200,
       "minimum": 1,
       "maximum": 5000,
-      "description": "EU Ad Library: per keyword/advertiser and country. Top Ads: per country \u00d7 period \u00d7 industry/objective. The Actor auto-slices past TikTok's per-query ceilings (EU short pages, Top Ads' 20-ads anonymous cap) and dedupes by ad id. Keep it low for a test run.",
+      "description": "EU Ad Library: per keyword/advertiser and country. Top Ads: per country × period × industry/objective. The Actor auto-slices past TikTok's per-query ceilings (EU short pages, Top Ads' 20-ads anonymous cap) and dedupes by ad id. Keep it low for a test run.",
       "prefill": 10
     },
     "includeDetails": {
@@ -145,5 +142,5 @@
   "required": [
     "source"
   ],
-  "description": "Pick a source, add keywords or advertisers, and run. The prefilled form returns about 10 Nike ads shown in Germany in the last 30 days (\u2248 $0.03)."
+  "description": "Pick a source, add keywords or advertisers, and run. The prefilled form returns about 10 Nike ads shown in Germany in the last 30 days (≈ $0.03)."
 }

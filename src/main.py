@@ -265,6 +265,13 @@ async def _run_eu(inp, pool: EU.SessionPool, out, summary, scraped, pending: dic
                     for r in held:
                         pending[r['adId']] = r
                 info['adsOutput'] = await out.push(rows, details=details)
+            except EU.Captcha as ex:
+                info['error'] = f'CAPTCHA: {ex}'
+                await Actor.push_data(status_row(
+                    'eu_library_captcha',
+                    f'TikTok is currently blocking EU Ad Library search with a CAPTCHA (for "{label}" in {region}). '
+                    'Switch Source to Top Ads (Creative Center), which still works, or retry the EU source later.',
+                    True, 'euLibrary'))
             except EU.Busy as ex:
                 info['error'] = str(ex)
                 await Actor.push_data(status_row('eu_library_busy', f'TikTok EU Library answered 421 (system busy) for "{label}" in {region}, also after a cooldown and a fresh IP. Other queries are unaffected; retry this one later or switch proxy group.', True, 'euLibrary'))
@@ -484,11 +491,16 @@ async def main() -> None:
         msg = f'Saved {n_ads} ads.'
         if no_det:
             msg += f' {no_det} saved without details (TikTok busy; not charged for details).'
+        captcha = sum(1 for s in summary if str(s.get('error') or '').startswith('CAPTCHA'))
         if busy:
             msg += f' {busy} queries skipped: TikTok busy (421); see the eu_library_busy rows.'
+        if captcha:
+            msg += f' {captcha} EU queries skipped: TikTok is blocking EU Ad Library search with a CAPTCHA; switch Source to Top Ads or retry later.'
         if out.limit_hit:
             msg += ' Stopped early: max charge reached.'
-        if not out.rows and any('error' in s for s in summary):
+        if not out.rows and captcha:
+            msg = 'No ads saved: TikTok is currently blocking EU Ad Library search with a CAPTCHA. Switch Source to Top Ads, or retry later.'
+        elif not out.rows and any('error' in s for s in summary):
             await Actor.push_data(status_row('no_results_errors', 'All queries failed; see SUMMARY.', True))
             msg = 'No ads saved: every query failed (see SUMMARY and the status rows). Retry later.'
         elif not out.rows:
